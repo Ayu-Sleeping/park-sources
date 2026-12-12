@@ -1,10 +1,19 @@
-# 本地验证产物，不入库
+# 本地与内部产物，不入库
 ops/report/
 ops/*.log
 test/
 .upstream/
 .npm-cache/
 node_modules/
+
+# 内部维护文档：本地保留，不公开发布
+PLAN.md
+RUNBOOK.md
+ops/README.md
+ops/backlog.md
+
+# 重复的 CI 模板（正式工作流在 .github/workflows/）
+ops/sources-ops.yml
 
 # 凭据与本地配置
 **/key.properties
