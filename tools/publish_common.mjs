@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 // 用环境变量 PARK_RAW_BASE 覆盖，例如：
 //   https://raw.githubusercontent.com/你的账号/你的仓库
 //   https://cdn.example.com/park-sources      （脚本按 <base>/<commit>/assets/sources/<file> 提供）
-const rawBase = (process.env.PARK_RAW_BASE || 'https://raw.githubusercontent.com/drdon1234/Hentai-Park')
+const rawBase = (process.env.PARK_RAW_BASE || 'https://raw.githubusercontent.com/twobirdsfly/Hentai-Park')
   .replace(/\/+$/, '');
 if (!/^https:\/\/[^/\s]+/.test(rawBase)) throw new Error(`PARK_RAW_BASE 必须是 https 地址：${rawBase}`);
 const matches = (pattern, value) => typeof value === 'string' && pattern.exec(value)?.[0] === value;

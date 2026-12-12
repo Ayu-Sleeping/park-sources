@@ -147,14 +147,24 @@ async function probeOne(entry, manifest, call) {
       }
       // 3) 搜索
       if (caps.search && typeof first?.title === 'string' && first.title.trim()) {
-        const word = first.title.trim().split(/[\s\-_/|·]+/).filter(w => w.length >= 2)[0] || first.title.trim().slice(0, 4);
-        const found = await run('search', () => call('search', word, { page: 1, options: {} }));
-        steps.search.keyword = word;
-        steps.search.items = flatItems(found).length;
+        // 两次探测：标题词可能本站搜不到（0 条不等于接口坏），再换站点名/番号确认
+        const candidates = [
+          first.title.trim().split(/[\s\-_/|·]+/).filter(w => w.length >= 2)[0] || first.title.trim().slice(0, 4),
+          manifest.idExample || manifest.name,
+        ].filter(Boolean);
+        let tried = [];
+        for (const word of candidates) {
+          const found = await run('search', () => call('search', word, { page: 1, options: {} }));
+          const n = flatItems(found).length;
+          tried.push(`${word}=${n}`);
+          if (n > 0) { steps.search.keyword = word; steps.search.items = n; break; }
+        }
+        steps.search.tried = tried.join(', ');
         if (steps.search.ok && !steps.search.items) {
+          // 标题词与站点名/番号都搜不到，才认定搜索接口异常
           steps.search.ok = false;
           steps.search.code = 'PARSE';
-          steps.search.message = '搜索 0 条（关键词本身可能无结果，需人工复核）';
+          steps.search.message = `搜索两次均 0 条（${tried.join(', ')}）`;
         }
       }
       // 4) 详情

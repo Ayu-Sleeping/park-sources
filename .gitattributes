@@ -1,0 +1,13 @@
+# 统一按 LF 存取，保证 SHA-256 稳定（Windows 上 core.autocrlf=true 会破坏脚本哈希）
+* text=auto eol=lf
+
+# 站点脚本与运行时：字节必须与线上完全一致，禁止任何换行转换
+*.js   text eol=lf
+*.mjs  text eol=lf
+*.json text eol=lf
+
+# 二进制资源不参与文本转换
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.zip  binary

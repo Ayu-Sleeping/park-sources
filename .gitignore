@@ -4,6 +4,7 @@ ops/*.log
 test/
 .upstream/
 .npm-cache/
+.cache/
 node_modules/
 
 # 内部维护文档：本地保留，不公开发布

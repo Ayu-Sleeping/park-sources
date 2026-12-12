@@ -194,8 +194,13 @@ export async function loadSource(file, state = {}) {
   const call = async (method, ...args) => {
     const res = await Park.invoke(def.key, method, args);
     if (!res.ok) {
-      const err = new Error(`${res.error.code}: ${res.error.message}`);
+      // 运行时给的是中文模板，占位符值在 params 里；宿主填充后才能看到真实状态码
+      const filled = typeof res.error.message === 'string' && res.error.params
+        ? res.error.message.replace(/\{(\w+)\}/g, (m, k) => (res.error.params[k] !== undefined ? String(res.error.params[k]) : m))
+        : res.error.message;
+      const err = new Error(`${res.error.code}: ${filled}`);
       err.code = res.error.code;
+      err.status = res.error.status;
       throw err;
     }
     return res.value;
