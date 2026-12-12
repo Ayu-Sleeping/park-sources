@@ -1,0 +1,82 @@
+name: Sources health & upstream drift
+
+# 三个职责：
+#   1) 每天检测上游站点库是否变化（drift），变化就开 issue
+#   2) 每次变化后跑一遍健康巡检，把验证过的索引作为 artifact
+#   3) 人工确认后由 maintainer 触发发布（本工作流不自动改线上索引）
+on:
+  schedule:
+    - cron: '0 2 * * *'      # 每天 02:00 UTC
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'drift = 只看上游变化；health = 跑巡检'
+        type: choice
+        options: [drift, health]
+        default: drift
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sources-ops
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    if: github.event.inputs.mode != 'health'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Detect upstream drift
+        id: drift
+        env:
+          UPSTREAM: ${{ vars.SOURCES_UPSTREAM }}
+        run: |
+          set -euo pipefail
+          node ops/sync-upstream.mjs --upstream "$UPSTREAM" --report-only > drift.txt 2>&1 || true
+          cat drift.txt
+          echo "changed=0" >> $GITHUB_OUTPUT
+          if grep -q '无站点变化' drift.txt; then exit 0; fi
+          echo "changed=1" >> $GITHUB_OUTPUT
+          {
+            echo '```'
+            cat drift.txt
+            echo '```'
+            echo
+            echo '处理顺序：`sync-upstream` → `health-check --only <改动站点>` → `publish` → 发索引。'
+          } > body.md
+      - name: Open issue when drifted
+        if: steps.drift.outputs.changed == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh issue create --title "上游站点库有更新 $(date -u +%F)" --body-file body.md --label sources-drift
+
+  health:
+    if: github.event.inputs.mode == 'health'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Install runner deps
+        run: npm ci --prefix tools/source-runner
+      - name: Health check (sharded 4x)
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4; do
+            node ops/health-check.mjs --shard $i/4 --timeout 20000 > "health-$i.log" 2>&1 &
+          done
+          wait
+          cat health-*.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: health-report
+          path: ops/report/health-*.json

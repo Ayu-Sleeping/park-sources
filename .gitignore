@@ -1,0 +1,27 @@
+# 本地验证产物，不入库
+ops/report/
+ops/*.log
+test/
+.upstream/
+.npm-cache/
+node_modules/
+
+# 凭据与本地配置
+**/key.properties
+*.keystore
+*.jks
+.env
+.env.*
+!.env.example
+
+# 会话 / 备份 / 抓包 / 原始日志
+*.parkbak
+*cookies*.json
+*.har
+*.trace
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
