@@ -1053,6 +1053,17 @@
       "file": "metadata-javdb.js",
       "description": "作品资料与磁链",
       "metadataOnly": true
+    },
+    {
+      "key": "sukebei-nyaa",
+      "name": "Sukebei",
+      "version": "0.0.1",
+      "minAppVersion": "0.11.0",
+      "type": "video",
+      "category": "jav",
+      "file": "sukebei-nyaa.js",
+      "description": "作品资料与磁链",
+      "metadataOnly": true
     }
   ]
 }
