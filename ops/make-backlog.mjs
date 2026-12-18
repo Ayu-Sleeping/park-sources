@@ -11,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const reportDirs = [path.join(root, 'ops'), path.join(root, '..', 'park-extract', 'ops', 'report')];
+// 巡检报告实际写在 ops/report/（health-check.mjs 的输出目录），ops/ 根下没有；
+// 漏掉该目录会导致样本 0、backlog.md 永远为空。
+const reportDirs = [path.join(root, 'ops', 'report'), path.join(root, 'ops'), path.join(root, '..', 'park-extract', 'ops', 'report')];
 
 const ENV = new Set(['NETWORK', 'TIMEOUT', 'BLOCKED']);
 const EXPECTED = new Set(['CLOUDFLARE', 'CONFIRM_REQUIRED', 'LOGIN_REQUIRED']);

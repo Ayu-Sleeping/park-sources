@@ -1,4 +1,4 @@
-#!/usr/bin/env pwsh
+﻿#!/usr/bin/env pwsh
 # 站点维护一键流水线（Windows）
 #
 #   .\ops\watch.ps1                       # 检测上游变化 → 有变化则同步 → 出索引
@@ -26,7 +26,17 @@ try {
   if ($DryRun) { $syncArgs += '--dry-run' }
   & node @syncArgs
   $syncExit = $LASTEXITCODE
-  if ($syncExit -eq 2) { throw '同步失败' }
+  # 退出码白名单：0=无变化/已同步；2=工具自报失败；
+  # 1 只在 dry-run 下是“有变化未落地”——Node 未捕获异常（如网络 ECONNRESET）同样返回 1，必须区分，
+  # 否则崩溃会被当成正常结果继续跑，把故障伪装成“上游无变化”。
+  if ($syncExit -eq 2) { throw '同步失败（退出码 2）：见上方错误行' }
+  if ($syncExit -ne 0) {
+    if ($DryRun) {
+      Write-Host '（dry-run）上游有变化，未落地。' -ForegroundColor Yellow
+    } else {
+      throw "同步异常终止（退出码 $syncExit）：默认模式不会返回 1，通常是 Node 崩溃（如网络被重置）。未落地任何改动。"
+    }
+  }
   if ($syncExit -eq 0) { Write-Host '上游无变化，跳过同步。' -ForegroundColor DarkGray }
 
   if ($Health) {
@@ -42,7 +52,13 @@ try {
       }
       $jobs | Wait-Process
       $failed = ($jobs | Where-Object { $_.ExitCode -ne 0 }).Count
-      Write-Host "分片失败数：$failed / $Shards" -ForegroundColor ($failed -gt 0 ? 'Yellow' : 'Green')
+      # 不用三元运算符（? :）：那是 PowerShell 7 语法，Windows PowerShell 5.1 会直接解析失败。
+      $color = if ($failed -gt 0) { 'Yellow' } else { 'Green' }
+      Write-Host "分片失败数：$failed / $Shards" -ForegroundColor $color
+      if ($failed -gt 0) {
+        Write-Host '注：health-check 分片内有不可用站点（含 Cloudflare / 需代理类预期失败）时退出码就是 1，' -ForegroundColor DarkGray
+        Write-Host '    不等于巡检跑坏了；是否要改代码看报告里的归因（只有插件类才需要）。' -ForegroundColor DarkGray
+      }
     }
     Write-Host '== 3/3 汇总 ==' -ForegroundColor Cyan
     Get-ChildItem ops/report/health-*.md | Sort-Object LastWriteTime | Select-Object -Last 1 |
