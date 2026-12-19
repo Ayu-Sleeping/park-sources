@@ -18,6 +18,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Node 输出是 UTF-8；Windows PowerShell 5.1 控制台默认按系统代码页（GBK）解码会乱码，统一切到 UTF-8。
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+try { $OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
