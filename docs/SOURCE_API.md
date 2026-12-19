@@ -12,8 +12,8 @@ HentaiPark 的每个站点都是一个独立的 JavaScript 插件。应用在运
 
 ### 运行环境
 
-- 插件运行在应用内的无界面 WebView 中，有完整的现代 JS 与 `DOMParser`。原生层提供加解密、Cookie 和原生 HTTP；原生 HTTP 没有 CORS 限制，浏览器网络和媒体请求遵循下文各自的规则。
-- 每个插件第一次被使用时才启动自己的运行时，空闲约 5 分钟或同时运行超过 6 个时回收。manifest 按“脚本 SHA-256 + 运行时版本”缓存，应用启动时不执行插件。不要依赖“应用一启动插件就在运行”。
+- 插件运行在应用内独立的 JS 引擎中（Android、Apple 为核心内嵌的 QuickJS，Web 为服务端子进程中的 QuickJS，Windows 为无界面 WebView2），有完整的现代 JS 与 `DOMParser`。原生层提供加解密、Cookie 和原生 HTTP；原生 HTTP 没有 CORS 限制，浏览器网络和媒体请求遵循下文各自的规则。
+- 宿主按需启动或回收运行时。插件不能假定应用启动时已执行脚本，也不能依赖全局变量在多次调用之间保留。
 - 同一份运行时（[`assets/runtime/park_runtime.js`](../assets/runtime/park_runtime.js)）也能在 Node 中运行，开发时可以直接对真实站点做冒烟测试。Node 宿主只用于开发，不是不受信任脚本的安全沙箱。
 
 ### 最小插件
@@ -72,6 +72,7 @@ Park.register({
   name: '我的站点',
   version: '0.0.1',
   minAppVersion: '0.9.2',     // 最低本体版本，三段数字；与官方清单一致
+  maxAppVersion: '0.19.0',    // 可选的排他上限；本体版本必须小于此值
   type: 'comic',              // comic | video | voice | novel | tavern | game | article：决定内容行为
   category: 'doujin',         // doujin | anime | aiDrama | jav | adult | asmr | shortvideo | recording | live | gallery | illustration | novel | tavern | game | other
   color: '#E5355F',           // 品牌色：站点头像与站点页
@@ -117,7 +118,9 @@ Park.register({
 
 输入为 `{base64, mimeType: 'image/png'}`，由应用在内存中解码、缩放、可选裁剪并重新编码，大小不超过 1,800,000 字节，不含原文件名或本机路径。用户点击搜索才上传到所选服务，换图、切换服务、取消与销毁会取消请求并丢弃旧结果。插件不得持久化图片或查询响应，也不得将其写入诊断日志。应用内的本机反搜历史按[数据保留规则](DEVELOPMENT.md#播放缓存与反搜历史)处理。
 
-返回最多 1000 条出处候选。应用首次最多解析和显示前 20 条；更多候选可按需提供 `{matches, continuation}`，其中 `matches` 是首批候选，`continuation` 仅保存在当前查询内存中。实现 `reverseSearchMore(continuation)` 后，用户点击“查看全部结果”才解析和返回完整候选。普通列表响应也会先显示前 20 条，展开时才转换剩余候选。上限是传输保护，不按分数筛选或静默截断；未知结构、无效字段及超限必须报错。
+返回最多 1000 条出处候选。应用首次最多解析和显示前 20 条；更多候选可按需提供 `{matches, continuation}`，其中 `matches` 是首批候选，`continuation` 仅保存在当前查询内存中。实现 `reverseSearchMore(continuation)` 后，用户主动展开时才解析其余候选。普通列表响应也会先显示前 20 条，展开时才转换剩余候选。上限是传输保护，不按分数筛选或静默截断；未知结构、无效字段及超限必须报错。
+
+Android 和 Windows 可传第二个参数 `{batchSize: 20}`。插件可按请求成本减少每批数量，按原顺序返回累计的 `{matches, continuation}`，保留已有候选的地址与关键词，更新续载数据。最后一批或未传第二个参数时返回完整数组。服务提供的候选跳转链接可标记 `indirect: true`，按原链接显示，最终出处未经确认。
 
 ```js
 [{ title: '作品名称', keyword: '用于继续搜索的作品名或番号',
@@ -197,6 +200,8 @@ return { browser: {
 
 站点设置中的 `siteUserAgent`、`siteRequestHeaders` 和 `siteCookieImport` 由客户端保留。插件无需声明这些字段，也不能通过 `this.config` 读取它们。
 
+Android 浏览器请求会应用支持的站点自定义请求头，并拒绝自动重定向，避免将请求头带到其他来源。浏览器禁止脚本设置的请求头会产生配置错误。站点窗口只在首次导航附加这些请求头，带自定义头的跨主机重定向会被阻止。
+
 `feeds[].options`、`searchFilters`、`settings` 使用同一种格式：
 
 ```js
@@ -262,12 +267,10 @@ async filterOptions({scope, feed, filter, keyword, values}) {
 
   自动回退不用于 `followRedirects: false`、`connectAddress` 或未分类的网络错误。浏览器对无请求体的 GET / HEAD，以及显式声明 `readOnly: true` 的文本 POST 查询最多尝试三次，验证通过后至多额外重发一次；仅恢复连接故障或 HTTP 408、500、502、503、504；429 和超时不重复请求。一次逻辑请求最多主动导航验证一次，外层重试不重置次数。浏览器启动、请求、文档读取和释放均有等待上限。带自定义 API 请求头的读取通过真实 `fetch()` 执行，不用普通导航结果替代；复用 HTML 文档时保留其错误状态，`responseType: 'base64'` 返回原始字节的 base64。
 
+  同源公开 HTML 页面可标注 `document: true`。Windows 在 `auto` 或 `browser` 模式下可用隔离的无脚本文档读取 HTTPS 443 文本 GET。请求不能带自定义头、请求体或指定连接地址，且需允许重定向。其他宿主沿用原策略。该选项不授予额外域名或验证后重读权限。
+
 - `network.vpnHint: true`：在中国大陆可能需要 VPN 或代理的站点声明它，等待超过 8 秒和失败时提示“可能需要 VPN 或代理”。不要把所有错误都归因于 VPN。
-- `network.confirmation: { selector, readySelector, requiredCookies, auto: { clickSelector, checkSelector?, birthDate? }, message }`: 站点年龄门声明。`selector` 匹配年龄弹窗，`auto.clickSelector` 匹配弹窗内唯一的确认按钮，`readySelector` 匹配可访问内容，`requiredCookies` 列出确认后必须存在的 Cookie 名。只有用户已在应用入口确认成年，隐藏浏览器才会模拟点击；随后检查弹窗消失、内容出现、Cookie 写入及导航稳定。规则不完整、不匹配或未自动完成时可重试；错误提供站内验证地址时可选择“去确认”，在页面中手动处理后点击完成。确认页仍受源域名及 Cookie 分区限制，操作提示不会自动重放原操作。仅声明年龄确认，不可用于登录、付费或回复等操作。
-
-`auto.birthDate` 可声明 `{dateSelector}` 或 `{yearSelector, monthSelector, daySelector}`。仅当本机已确认成年、日期字段和按钮唯一且位于同一个同源年龄表单、没有其他可提交输入时，框架填写固定日期 1999-12-31 并提交；不匹配时不操作，不读取真实生日。
-
-可选 `auto.checkSelector` 只勾选年龄门内唯一的复选框。需要问答的年龄门可声明 `auto.questionnaire: {rowSelector, submitSelector, answers: [{question, answer}]}`；仅当应用已确认成年、题目和完整答案逐项精确匹配、整组题目属于同一表单且提交按钮唯一时自动提交，未知或歧义题目不猜测、不提交。不填写登录或其他表单。
+- `network.confirmation` · `selector`, `readySelector`, `requiredCookies`, `message` — Android 和 Windows 根据声明的确认层、正文和必要 Cookie 判断就绪。用户确认成年后，框架可在隔离页面内执行声明的同源确认动作，仍需交互时提供原站页面。文档和地址稳定至少 500 毫秒后，仅允许原始只读请求恢复一次。跨源跳转、会话失效或取消均不授权重读。
 - 网络异常附带安全的 `diagnostics` 字段 `host`、`transport`、`reason`，区分 TLS 证书、握手、DNS、连接和超时。框架在调用失败时自动记录站点、方法名、错误代码、HTTP 状态和这些字段；错误消息只有在属于插件 `i18n` 或应用文案键时才以模板形式记录，占位符的值不进日志。`reason: 'TLS_HANDSHAKE_TERMINATED'` 仅表示原生 `HandshakeException.message` 恰好是 `Connection terminated during handshake`（握手完成前连接中断，不是证书校验失败）；原生无请求体的 GET / HEAD，以及源显式声明 `readOnly: true` 的文本 POST 查询，在临时连接故障、连接/响应超时、握手中断或 HTTP 502/503/504 时最多重试两次，等待 300/600 毫秒；证书错误、认证失败、取消和普通写操作不重试。`readOnly` 只能用于已确认无副作用的查询，不能用于登录、评分、回复、上传或下载计数接口；它不改变浏览器回退及重定向限制。
 
 ### 图片
@@ -308,7 +311,7 @@ media: { mode: 'native', origin: 'https://example.com', domains: ['media.example
 
 ### 隔离与安全
 
-- 每个插件运行在**独立的** JS 环境（各自一个无界面 WebView）中，彼此看不到全局对象；原生桥只认调用来自哪个环境，插件无法冒充其他插件。
+- 每个插件运行在**独立的** JS 环境（Android、Apple、Web 各自一个 QuickJS 引擎，Windows 各自一个无界面 WebView2）中，彼此看不到全局对象；原生桥只认调用来自哪个环境，插件无法冒充其他插件。
 - 每个插件有**独立的 Cookie 罐**：请求只会带上、也只会保存到自己的 Cookie。
 - Secure Cookie 不随 HTTP 请求发送。验证页打开与浏览器 Cookie 导入都按已安装插件的 `domains` 校验，导入保留可获取的安全属性与有效期。清除站点 Cookie 或卸载时，同时关闭对应浏览器会话并清理该站点的浏览器 Cookie；浏览器的站点 Cookie 由系统共享，因此声明同一站点的插件会受该站点清理的影响。
 - `domains` 声明插件所属站点（可注册域名，自动包含子域）。只有这些站点的 Cookie 会同步到内置浏览器（Cloudflare 验证与网页登录共用），浏览器模式的 `network.origin` 也必须属于它们。省略时从 `homepage`、`network.origin`、`account.cookieUrl/loginUrl` 推导。
@@ -392,6 +395,10 @@ async resolveGameResource(workId, resourceId, channelId) {}
 联想返回的 `keyword` 是完整查询，包含用户已输入的其他关键词。只有原站支持时才插入类别前缀：E-Hentai 与 nhentai 保留命名空间；Danbooru、yande.re、Gelbooru、Pixiv、PornPics、Eporner 与 Fansly 使用原站关键词，不添加 EH 前缀。聚合搜索只查询已选中的支持站点，候选标注来源并进入对应站点搜索；输入法组词期间不请求候选。
 
 ### 原站互动：`interaction`
+
+- `favorites({folder?, page, cursor?}) → {items, hasNext, cursor?}` 按账号分页读取。省略夹 ID 时读取全部收藏。
+- `favoriteFolders() → [{id, name}]` 返回夹名和字符串 ID。
+- `favoriteTarget: true` · `interaction(workId, {type: 'favorite', value: true, folder})` 与互动方法一起声明后，可指定分类写入。服务端确认后，收藏状态必须返回相同的 `folder`。
 
 声明方法后运行时导出 `capabilities.interaction: true`。`interaction(workId, {})` 只读当前登录账号的全部可用状态；用户选择具体项后调用 `interaction(workId, {type, value})` 写入。读写均返回非空数组 `[{type: 'like'|'favorite'|'rating', value, canUnset?}]`，同一类型不能重复，不能返回站点不支持的项。`like` 为原站点赞，`favorite` 为原站收藏或书签（X 书签即此类型），值为布尔值。原站单向点赞设置 `canUnset: false`，已点赞时隐藏取消操作。评分为 0.5 到 5 的半星值，无法可靠读取个人评分时返回 `null`，不能用站点平均分冒充个人评分。写入只修改指定类型，必须验证服务端结果，不能将请求发出当作成功。未登录或登录失效返回 `LOGIN_REQUIRED`；Cookie、CSRF 与原站接口规则在插件内处理，框架不保存凭证副本。应用内收藏独立保存在本地书库；原站是否利用互动数据改善推荐由原站决定。没有原站互动的匿名站点不实现此方法。
 
@@ -521,6 +528,8 @@ async textChapter(id, chapterId) {
 ### 在线游戏: `onlineGame`
 
 在线游戏插件声明 `type: 'game', category: 'onlineGame'`，作品填写 `mediaKind: 'game'`。`onlineGame(workId)` 在用户开始游玩时返回 `{kind: 'html', url, storageId?, navigationDomains?}`；Flash 返回 `{kind: 'flash', url, player, storageId?}`，其中 `url` 为 SWF，`player` 为同主机 Ruffle 脚本。地址必须是无凭据的 HTTPS，使用 443 端口。`storageId` 是站点内稳定的作品标识，省略时使用 workId；不得包含凭据。
+
+Web 可通过可选的 `resourceDomains` 声明最多 32 个游戏子资源域名。该列表仅授权加载资源，主页面和 iframe 继续使用既有的导航权限。
 
 
 ### 游戏：`gameResources` / `resolveGameResource`
@@ -758,8 +767,8 @@ async ranking(board, { page = 1, offset = 0, cursor, options = {} }) {
 
 ### 版本与更新规则
 
-- 插件必须声明 `minAppVersion`（如 `0.9.1`），表示最低本体版本；官方清单与脚本声明必须一致。当前协议为 `apiVersion: 2`。官方更新与手动 URL 安装均在替换旧插件前校验，不满足要求时保留旧插件。发布器不允许缺失、格式错误或不一致的声明。
-- 自动提示分别显示可直接更新的插件数量，以及按最低本体版本分组的受限插件数量。只有兼容的插件参与安装。
+- 插件必须声明 `minAppVersion`（如 `0.9.1`），也可声明排他的 `maxAppVersion`。本体版本必须满足 `minAppVersion <= appVersion < maxAppVersion`，上限缺失表示没有上限。官方清单与脚本声明必须一致。当前协议为 `apiVersion: 2`。官方更新与手动 URL 安装均在替换旧插件前校验，不满足要求时保留旧插件。发布器不允许缺失、格式错误或 `maxAppVersion <= minAppVersion` 的声明。
+- 自动提示分别显示可直接更新的插件数量，以及按版本范围受限的插件数量。只有兼容的插件参与安装，已安装但超出范围的插件保留数据并暂停运行。
 - 本体与插件更新均可选择“不再提醒”，只忽略当前提示中的版本，重启后保留；后续新版本重新提示，手动检查不受影响。
 
 - 版本必须是三段、点分隔、无前导零的非负整数（如 `0.0.1`），逐段按数字比较；不接受缺段、多段或预发布后缀。
@@ -864,3 +873,5 @@ liveChatEvent(state, event) {
 ## 酒馆
 
 酒馆源声明 `type: 'tavern', category: 'tavern'`，列表作品填写 `mediaKind: 'tavern'` 和 `tavernKind: 'character' | 'lorebook'`。实现 `tavernAsset(id)` 后运行时自动导出同名能力：返回 `{kind, format: 'json', data}`（完整 JSON 对象），或 `{kind: 'character', format: 'png', url}`（含标准卡片元数据的 PNG）。下载地址及每次重定向必须属于声明域的无凭据公网 HTTPS；资源上限 12 MiB。不要返回只有封面的图片或执行外部脚本。
+
+共享 Rust 客户端和 Web 服务端还支持角色卡 `{kind: 'character', format: 'charx', url}`。客户端从包内根目录读取 `card.json`，按 JSON 角色卡保存。客户端将最多 192 MiB 的压缩包写入临时文件。解压后的角色卡上限为 12 MiB。
