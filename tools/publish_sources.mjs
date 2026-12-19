@@ -148,7 +148,7 @@ function publishedSources(previousIndex) {
   return published;
 }
 
-export async function generateIndex({ root = defaultRoot, commit, previousIndex, channel = 'sources' } = {}) {
+export async function generateIndex({ root = defaultRoot, commit, previousIndex, channel = 'sources', filter } = {}) {
   if (!['sources', 'reverse-search', 'metadata'].includes(channel)) throw new Error('无效发布频道');
   if (!isCommit(commit)) {
     throw new Error('commit 必须是源码提交的完整 40 位小写十六进制 SHA');
@@ -166,6 +166,8 @@ export async function generateIndex({ root = defaultRoot, commit, previousIndex,
   const keys = new Set();
   const sources = [];
   for (const entry of index.sources) {
+    // 可选发布侧过滤（白名单裁剪 / 单站钉版本或下线）：被过滤的条目不参与校验与输出。
+    if (typeof filter === 'function' && !filter(entry, channel)) continue;
     const key = requiredText(entry?.key, '清单 key');
     if (!isSourceKey(key)) throw new Error(`无效 key：${key}`);
     if (keys.has(key)) throw new Error(`清单存在重复 key：${key}`);

@@ -39,23 +39,32 @@ jobs:
           UPSTREAM: ${{ vars.SOURCES_UPSTREAM }}
         run: |
           set -euo pipefail
-          node ops/sync-upstream.mjs --upstream "$UPSTREAM" --report-only > drift.txt 2>&1 || true
+          set +e
+          node ops/sync-upstream.mjs --upstream "$UPSTREAM" --report-only > drift.txt 2>&1
+          code=$?
+          set -e
           cat drift.txt
-          echo "changed=0" >> $GITHUB_OUTPUT
-          if grep -q '无站点变化' drift.txt; then exit 0; fi
+          if [ "$code" -eq 0 ]; then
+            echo "changed=0" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          if [ "$code" -ne 1 ]; then
+            echo "sync-upstream 异常退出（退出码 $code），见上方日志" >&2
+            exit 1
+          fi
           echo "changed=1" >> $GITHUB_OUTPUT
           {
             echo '```'
             cat drift.txt
             echo '```'
             echo
-            echo '处理顺序：`sync-upstream` → `health-check --only <改动站点>` → `publish` → 发索引。'
+            echo '处理顺序：`sync-upstream` → 若有运行时/协议漂移先安排宿主评估 → `health-check --only <改动站点>` → `publish` → 发索引。'
           } > body.md
       - name: Open issue when drifted
         if: steps.drift.outputs.changed == '1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh issue create --title "上游站点库有更新 $(date -u +%F)" --body-file body.md --label sources-drift
+        run: gh issue create --title "上游站点库/契约有更新 $(date -u +%F)" --body-file body.md --label sources-drift
 
   health:
     if: github.event.inputs.mode == 'health'

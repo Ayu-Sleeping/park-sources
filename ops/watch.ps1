@@ -5,6 +5,7 @@
 #   .\ops\watch.ps1 -Health                # 上面跑完再跑全量健康巡检（8 分片并行）
 #   .\ops\watch.ps1 -Health -Only jm,pica  # 只巡检指定站点
 #   .\ops\watch.ps1 -DryRun                # 只看上游差异，不落地
+#   .\ops\watch.ps1 -HostRuntime <path>    # 顺带对比宿主运行时（如 Jvine 的 park_runtime.js）
 #
 # 设计原则：任何一步失败就停，不产出半成品索引。
 
@@ -13,6 +14,7 @@ param(
   [switch]$DryRun,
   [string]$Upstream = 'https://github.com/twobirdsfly/Hentai-Park',
   [string]$Only = '',
+  [string]$HostRuntime = '',
   [int]$Shards = 8,
   [int]$Timeout = 20000
 )
@@ -27,20 +29,19 @@ try {
   Write-Host '== 1/3 上游漂移检测 ==' -ForegroundColor Cyan
   $syncArgs = @('ops/sync-upstream.mjs', '--upstream', $Upstream)
   if ($DryRun) { $syncArgs += '--dry-run' }
+  if ($HostRuntime) { $syncArgs += @('--host-runtime', $HostRuntime) }
   & node @syncArgs
   $syncExit = $LASTEXITCODE
-  # 退出码白名单：0=无变化/已同步；2=工具自报失败；
-  # 1 只在 dry-run 下是“有变化未落地”——Node 未捕获异常（如网络 ECONNRESET）同样返回 1，必须区分，
-  # 否则崩溃会被当成正常结果继续跑，把故障伪装成“上游无变化”。
+  # 退出码：0=无差异/已同步（默认模式下仅有运行时/协议漂移也返回 0，只告警）；
+  # 1 只在 dry-run/report-only 下是“有差异未落地”；2=工具自报失败（未捕获异常由脚本统一转成 2）。
   if ($syncExit -eq 2) { throw '同步失败（退出码 2）：见上方错误行' }
   if ($syncExit -ne 0) {
-    if ($DryRun) {
-      Write-Host '（dry-run）上游有变化，未落地。' -ForegroundColor Yellow
+    if ($DryRun -and $syncExit -eq 1) {
+      Write-Host '（dry-run）上游有站点或运行时/协议差异，未落地。' -ForegroundColor Yellow
     } else {
-      throw "同步异常终止（退出码 $syncExit）：默认模式不会返回 1，通常是 Node 崩溃（如网络被重置）。未落地任何改动。"
+      throw "同步异常终止（退出码 $syncExit）：见上方输出。未落地任何改动。"
     }
   }
-  if ($syncExit -eq 0) { Write-Host '上游无变化，跳过同步。' -ForegroundColor DarkGray }
 
   if ($Health) {
     Write-Host "== 2/3 健康巡检（$Shards 分片）==" -ForegroundColor Cyan
@@ -68,7 +69,10 @@ try {
       ForEach-Object { Write-Host "最新报告：$($_.FullName)" }
   } else {
     Write-Host '== 2/2 索引对账 ==' -ForegroundColor Cyan
-    Get-ChildItem ops/report/index-*.json | ForEach-Object { Write-Host "  $($_.Name) $($_.Length) bytes" }
+    foreach ($name in @('index-sources.json', 'index-metadata.json')) {
+      $p = Join-Path 'ops/report' $name
+      if (Test-Path $p) { Write-Host ("  {0} {1} bytes" -f $name, (Get-Item $p).Length) }
+    }
   }
 
   Write-Host '完成。' -ForegroundColor Green
